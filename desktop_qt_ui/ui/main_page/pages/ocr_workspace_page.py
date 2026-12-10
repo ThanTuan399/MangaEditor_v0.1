@@ -229,6 +229,8 @@ class OCRWorkspacePanel(QWidget):
         self.add_files_button.setIcon(FIF.ADD)
         self.add_folder_button = PushButton("Thêm thư mục dự án")
         self.add_folder_button.setIcon(FIF.FOLDER_ADD)
+        self.google_image_button = PrimaryPushButton("Google Dịch ảnh → Editor")
+        self.google_image_button.setToolTip("Nhập ảnh dịch từ Google, tạo các ô chữ sửa được bằng OCR hoặc khoanh tay")
         self.scan_button = PrimaryPushButton(self._t("Scan OCR Only"))
         self.scan_button.setIcon(FIF.DOCUMENT)
         self.refresh_button = PushButton(self._t("Refresh"))
@@ -236,6 +238,7 @@ class OCRWorkspacePanel(QWidget):
 
         source_row.addWidget(self.add_files_button)
         source_row.addWidget(self.add_folder_button)
+        source_row.addWidget(self.google_image_button)
         source_row.addWidget(self.scan_button)
         source_row.addWidget(self.refresh_button)
 
@@ -376,6 +379,7 @@ class OCRWorkspacePanel(QWidget):
     def _connect_signals(self):
         self.add_files_button.clicked.connect(self._add_files)
         self.add_folder_button.clicked.connect(self._add_project_folder)
+        self.google_image_button.clicked.connect(self._import_google_image)
         self.remove_project_button.clicked.connect(self._remove_project)
         self.import_subfolders_button.clicked.connect(self._add_child_projects)
         self.open_output_button.clicked.connect(self._open_output_folder)
@@ -425,7 +429,7 @@ class OCRWorkspacePanel(QWidget):
             self.scan_button, self.render_batch_button, self.render_current_button,
             self.render_all_button, self.open_editor_button,
             self.project_combo, self.add_folder_button, self.import_subfolders_button,
-            self.remove_project_button, self.add_files_button, self.table,
+            self.remove_project_button, self.add_files_button, self.google_image_button, self.table,
             self.manual_translation_edit,
             self.next_region_button, self.next_untranslated_button,
             self.save_button, self.fast_inpaint_checkbox,
@@ -449,6 +453,37 @@ class OCRWorkspacePanel(QWidget):
                 )
         finally:
             self.project_combo.blockSignals(False)
+
+    def _import_google_image(self):
+        """Separate Google handoff; register the resulting native Editor project."""
+        if self.controller.state_manager.is_translating():
+            return
+        if self._dirty and not self.save_current():
+            return
+        # Defer OCR/dialog imports until this feature is used.
+        from .google_image_import_dialog import GoogleImageImportDialog
+        start = self.projects.active or self.controller.get_last_open_dir()
+        dialog = GoogleImageImportDialog(start, self)
+        try:
+            dialog.exec()
+            result = dialog.result_project
+        finally:
+            dialog.dispose()
+            dialog.deleteLater()
+        if not result:
+            return
+        folder, page = result
+        try:
+            self.projects.add(folder)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Google Dịch", f"Dự án đã lưu tại {folder}\n{exc}")
+            return
+        self.current_image_path = None
+        self.refresh_sources()
+        self.status_label.setText(
+            "Đã nhập ảnh Google thành các ô chữ có thể sửa. Có thể sửa câu trong bảng hoặc mở Editor."
+        )
+        self.editor_requested.emit(folder, page)
 
     def _add_project_folder(self):
         if self.controller.state_manager.is_translating():
