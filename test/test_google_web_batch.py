@@ -98,15 +98,88 @@ def test_failed_first_page_does_not_publish_empty_project(tmp_path):
     assert not list(dest.iterdir())
 
 
-def test_no_ocr_keeps_google_raster_and_marks_for_review(tmp_path):
+def test_no_ocr_does_not_publish_empty_editor_project(tmp_path):
     images,dest = _sources(tmp_path)
     result = run_google_batch(images[:1],dest,browser_factory=Browser,
                               ocr=lambda *_: [],tesseract="mock")
+    assert result.completed == 0
+    assert result.folder is None
+    assert "OCR không tạo được ô chữ" in result.error
+    assert not list(dest.iterdir())
+
+
+def test_moderate_confidence_creates_regions_for_review(tmp_path):
+    images,dest = _sources(tmp_path)
+    result = run_google_batch(images[:1],dest,browser_factory=Browser,
+                              ocr=lambda *_: [TextRegion("Chào bạn",((20,20,81,41),),53)],
+                              tesseract="mock")
     assert result.completed == result.review_pages == 1
     page = Path(result.first_page)
     data = json.loads(Path(find_json_path(str(page))).read_text(encoding="utf-8"))[str(page)]
-    assert data["regions"] == []
-    assert "mask_raw" not in data
+    assert data["regions"][0]["translation"] == "Chào bạn"
+    assert data["mask_raw"]
+
+
+def test_unchanged_image_is_not_published_even_if_ocr_has_text(tmp_path):
+    import shutil
+    images,dest = _sources(tmp_path)
+
+    class Unchanged(Browser):
+        def translate(self, source, target, cancelled):
+            output = target.with_suffix(".png")
+            shutil.copyfile(source, output)
+            return output
+
+    result = run_google_batch(images[:1],dest,browser_factory=Unchanged,
+                              ocr=_ocr,tesseract="mock")
+    assert result.completed == 0 and result.folder is None
+    assert "giống ảnh gốc" in result.error
+    assert not list(dest.iterdir())
+
+
+def test_google_no_text_error_stops_even_if_download_available():
+    from types import SimpleNamespace
+    import pytest
+    from editor import google_web_batch as mod
+
+    page = SimpleNamespace(locator=lambda _: SimpleNamespace(
+        inner_text=lambda **kw: "Download translation\nCan't detect text. This language may not be supported."
+    ))
+    with pytest.raises(GoogleWebStopped, match="không nhận diện"):
+        mod._check_translation_status(page)
+
+
+def test_translation_wait_rejects_error_before_click(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from editor import google_web_batch as mod
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    status = iter(["Translating...", "Download translation", "Can't detect text. This language may not be supported."])
+    page = SimpleNamespace(
+        locator=lambda _: SimpleNamespace(inner_text=lambda **kw: next(status)),
+        wait_for_timeout=lambda _: None,
+    )
+    button = SimpleNamespace(count=lambda: 1, first=SimpleNamespace(
+        is_visible=lambda: True, is_enabled=lambda: True))
+    with pytest.raises(GoogleWebStopped, match="không nhận diện"):
+        mod._wait_for_translation(page, button, timeout=10, stable_seconds=3)
+
+
+def test_near_identical_jpeg_reencoding_is_not_translation(tmp_path):
+    from editor.google_web_batch import _same_image
+    original = tmp_path/"source.png"
+    compressed = tmp_path/"source.jpg"
+    changed = tmp_path/"changed.png"
+    image = Image.new("RGB",(600,800),"white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((20,20,250,250),fill="black")
+    draw.text((300,350),"English text",fill="black")
+    image.save(original)
+    image.save(compressed,quality=94)
+    draw.rectangle((300,350,520,440),fill="black")
+    image.save(changed)
+    assert _same_image(original,compressed)
+    assert not _same_image(original,changed)
 
 
 def test_dialog_requires_consent_and_destination(tmp_path):
@@ -120,6 +193,7 @@ def test_dialog_requires_consent_and_destination(tmp_path):
         dialog.destination = str(dest)
         dialog._update()
         assert not dialog.run_button.isEnabled()
+        assert dialog.source_language.currentData() == "en"
         dialog.consent.setChecked(True)
         assert dialog.run_button.isEnabled()
         dialog._set_images(images[:1])
