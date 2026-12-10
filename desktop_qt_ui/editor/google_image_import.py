@@ -158,26 +158,21 @@ def _region_payload(region: TextRegion, image, mask):
     }
 
 
-def create_google_edit_project(original: str, translated: str, destination: str,
-                               regions: list[TextRegion]) -> tuple[str, str]:
-    """Publish a new project atomically, never modify either input file.
-
-    Google result is the native source page. Preserve original as a reference
-    under the work directory (excluded from page scanning). Precompute a clean
-    background for selected regions using local OpenCV; detailed artwork may
-    need the Editor's existing mask/inpainting tools for refinement.
-    """
+def write_google_edit_page(original: str, translated: str, stage: Path,
+                           final: Path, page_name: str, regions: list[TextRegion],
+                           *, reference_subdir: str = "") -> str:
+    """Write one page into a private staging project, with its final JSON key."""
     import cv2
     import numpy as np
     from PIL import Image, ImageOps
     from manga_translator.utils.path_manager import get_json_path, get_inpainted_path
 
-    if not regions or any(not r.text.strip() or not r.boxes for r in regions):
-        raise ValueError("Hãy chọn ít nhất một ô chữ có nội dung.")
-    if not os.path.isdir(destination):
-        raise ValueError("Thư mục lưu không tồn tại.")
+    if any(not r.text.strip() or not r.boxes for r in regions):
+        raise ValueError("Ô chữ không hợp lệ.")
     if os.path.samefile(original, translated):
         raise ValueError("Hãy chọn ảnh gốc và ảnh dịch là hai file khác nhau.")
+    if Path(page_name).name != page_name or not page_name.endswith(".png"):
+        raise ValueError("Invalid project page name")
     with Image.open(translated) as im:
         rgb = np.array(ImageOps.exif_transpose(im).convert("RGB"), copy=True)
     with Image.open(original) as im:
@@ -190,16 +185,49 @@ def create_google_edit_project(original: str, translated: str, destination: str,
             "Tỷ lệ ảnh gốc và ảnh dịch khác nhau quá nhiều. "
             "Hãy tải ảnh dịch trực tiếp từ Google, không dùng ảnh chụp màn hình web."
         )
-
     mask = np.zeros(rgb.shape[:2], dtype=np.uint8)
     payload = [_region_payload(region, rgb, mask) for region in regions]
-    clean = cv2.inpaint(rgb, mask, 3, cv2.INPAINT_TELEA)
-    # Guard exact preservation of all pixels outside the selected masks.
-    clean[mask == 0] = rgb[mask == 0]
-    ok, encoded = cv2.imencode(".png", mask)
-    if not ok:
-        raise RuntimeError("Không tạo được mask.")
+    page = stage / page_name
+    final_page = final / page_name
+    if page.exists():
+        raise FileExistsError(page)
+    Image.fromarray(rgb).save(page, format="PNG")
+    work = stage / "manga_translator_work"
+    ref = work / "google_reference"
+    if reference_subdir:
+        ref = ref / reference_subdir
+    ref.mkdir(parents=True, exist_ok=False)
+    shutil.copy2(original, ref / ("original" + Path(original).suffix.lower()))
+    shutil.copy2(translated, ref / ("google" + Path(translated).suffix.lower()))
+    data = {
+        "regions": payload,
+        "original_width": int(rgb.shape[1]),
+        "original_height": int(rgb.shape[0]),
+        "render_text_source_version": 2,
+        "skip_font_scaling": True,
+        "skip_text_replacements": True,
+    }
+    if np.any(mask):
+        clean = cv2.inpaint(rgb, mask, 3, cv2.INPAINT_TELEA)
+        clean[mask == 0] = rgb[mask == 0]
+        ok, encoded = cv2.imencode(".png", mask)
+        if not ok:
+            raise RuntimeError("Không tạo được mask.")
+        Image.fromarray(clean).save(get_inpainted_path(str(page)))
+        data["mask_raw"] = base64.b64encode(encoded.tobytes()).decode("ascii")
+        data["mask_is_refined"] = True
+    Path(get_json_path(str(page))).write_text(
+        json.dumps({str(final_page): data}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(final_page)
 
+
+def create_google_edit_project(original: str, translated: str, destination: str,
+                               regions: list[TextRegion]) -> tuple[str, str]:
+    """Publish a new project atomically, never modify either input file."""
+    if not regions:
+        raise ValueError("Hãy chọn ít nhất một ô chữ có nội dung.")
+    if not os.path.isdir(destination):
+        raise ValueError("Thư mục lưu không tồn tại.")
     parent = Path(destination).resolve()
     stem = Path(original).stem
     name = f"GoogleEdit_{stem}"
@@ -210,30 +238,10 @@ def create_google_edit_project(original: str, translated: str, destination: str,
         index += 1
     stage = Path(tempfile.mkdtemp(prefix=".google-edit-", dir=parent))
     try:
-        page = stage / (stem + ".png")
-        final_page = final / page.name
-        Image.fromarray(rgb).save(page, format="PNG")
-        work = stage / "manga_translator_work"
-        ref = work / "google_reference"
-        ref.mkdir(parents=True)
-        shutil.copy2(original, ref / ("original" + Path(original).suffix.lower()))
-        shutil.copy2(translated, ref / ("google" + Path(translated).suffix.lower()))
-        Image.fromarray(clean).save(get_inpainted_path(str(page)))
-        data = {
-            str(final_page): {
-                "regions": payload,
-                "original_width": int(rgb.shape[1]),
-                "original_height": int(rgb.shape[0]),
-                "mask_raw": base64.b64encode(encoded.tobytes()).decode("ascii"),
-                "mask_is_refined": True, "render_text_source_version": 2,
-                "skip_font_scaling": True,
-                "skip_text_replacements": True,
-            }
-        }
-        Path(get_json_path(str(page))).write_text(
-            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        final_page = write_google_edit_page(
+            original, translated, stage, final, stem + ".png", regions)
         os.rename(stage, final)
-        return str(final), str(final_page)
+        return str(final), final_page
     finally:
         if stage.exists():
             shutil.rmtree(stage)
