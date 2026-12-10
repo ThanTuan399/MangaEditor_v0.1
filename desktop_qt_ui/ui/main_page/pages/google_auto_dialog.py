@@ -7,10 +7,10 @@ from pathlib import Path
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QMessageBox, QProgressBar, QPushButton, QVBoxLayout,
 )
-from editor.google_web_batch import IMAGE_SUFFIXES, run_google_batch
+from editor.google_web_batch import IMAGE_SUFFIXES, SOURCE_LANGUAGES, run_google_batch
 from editor.google_image_import import find_tesseract
 
 
@@ -19,15 +19,17 @@ class GoogleBatchThread(QThread):
     result_ready = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, images, destination, parent=None):
+    def __init__(self, images, destination, parent=None, *, source_language="en"):
         super().__init__(parent)
         self.images, self.destination = tuple(images), destination
+        self.source_language = source_language
 
     def run(self):
         try:
             result = run_google_batch(
                 self.images, self.destination, progress=self.progress_changed.emit,
                 cancelled=self.isInterruptionRequested,
+                source_language=self.source_language,
             )
             self.result_ready.emit(result)
         except Exception as exc:
@@ -62,6 +64,16 @@ class GoogleAutoDialog(QDialog):
         for button in (self.files_button,self.folder_button,self.destination_button):
             row.addWidget(button)
         root.addLayout(row)
+        language_row = QHBoxLayout()
+        language_row.addWidget(QLabel("Ngôn ngữ chữ trên ảnh:"))
+        self.source_language = QComboBox()
+        for code, label in SOURCE_LANGUAGES.items():
+            self.source_language.addItem(label, code)
+        self.source_language.setCurrentIndex(self.source_language.findData("en"))
+        language_row.addWidget(self.source_language)
+        language_row.addWidget(QLabel("→ Tiếng Việt"))
+        language_row.addStretch()
+        root.addLayout(language_row)
         self.files = QListWidget()
         root.addWidget(self.files, 1)
         self.output_label = QLabel("Nơi lưu: chưa chọn")
@@ -97,7 +109,7 @@ class GoogleAutoDialog(QDialog):
 
     def _update(self, *_):
         busy = self._running()
-        for button in (self.files_button,self.folder_button,self.destination_button,self.consent):
+        for button in (self.files_button,self.folder_button,self.destination_button,self.consent,self.source_language):
             button.setEnabled(not busy)
         self.run_button.setEnabled(not busy and bool(self.images and self.destination) and self.consent.isChecked())
         self.stop_button.setEnabled(busy)
@@ -147,7 +159,10 @@ class GoogleAutoDialog(QDialog):
                 "Cài Playwright + Chromium và Tesseract OCR (vie+eng) theo doc/GOOGLE_IMAGE_EDIT_VI.md trước khi chạy.")
             return
         self._result = self._error = None
-        self.worker = GoogleBatchThread(self.images, self.destination, self)
+        self.worker = GoogleBatchThread(
+            self.images, self.destination, self,
+            source_language=self.source_language.currentData(),
+        )
         self.worker.progress_changed.connect(self._on_progress)
         self.worker.result_ready.connect(self._on_result)
         self.worker.failed.connect(self._on_error)
