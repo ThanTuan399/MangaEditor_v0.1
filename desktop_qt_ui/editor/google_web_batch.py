@@ -16,6 +16,7 @@ from .google_image_import import (
 
 GOOGLE_WEB_URL = "https://translate.google.com/?sl=auto&tl=vi&op=images&hl=en"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+SOURCE_LANGUAGES = {"en": "Tiếng Anh", "ja": "Tiếng Nhật", "zh-CN": "Tiếng Trung (giản thể)", "zh-TW": "Tiếng Trung (phồn thể)", "ko": "Tiếng Hàn", "auto": "Tự phát hiện"}
 
 
 class GoogleWebStopped(RuntimeError):
@@ -45,6 +46,70 @@ def _check_page(page):
         "before you continue to google",
     )):
         raise GoogleWebStopped("Google yêu cầu xác minh hoặc giới hạn truy cập; đã dừng.")
+
+
+def _check_translation_status(page):
+    """Google may enable Download even when its OCR reports failure."""
+    body = page.locator("body").inner_text(timeout=5000).casefold().replace("’", "'")
+    errors = (
+        "can't detect text", "cannot detect text", "couldn't detect text",
+        "this language may not be supported", "no text detected",
+        "couldn't translate", "can't translate this image",
+        "translation failed", "không thể phát hiện văn bản",
+        "không thể nhận dạng văn bản", "không tìm thấy văn bản",
+        "không thể dịch hình ảnh",
+    )
+    if any(message in body for message in errors):
+        raise GoogleWebStopped(
+            "Google không nhận diện/dịch được chữ trong ảnh. "
+            "Hãy chọn đúng ngôn ngữ nguồn (ví dụ Tiếng Anh thay vì Tự phát hiện). "
+            "Không lưu ảnh gốc thành bản dịch."
+        )
+    return "translating" in body or "đang dịch" in body
+
+
+def _wait_for_translation(page, button, cancelled=lambda: False, *, timeout=120, stable_seconds=3):
+    """Require a continuously ready download control, no loading/error message."""
+    import time
+    deadline = time.monotonic() + timeout
+    ready_since = None
+    while time.monotonic() < deadline:
+        if cancelled():
+            raise GoogleWebStopped("Đã dừng theo yêu cầu.")
+        _check_page(page)
+        loading = _check_translation_status(page)
+        ready = (not loading and button.count() == 1
+                 and button.first.is_visible() and button.first.is_enabled())
+        if ready:
+            now = time.monotonic()
+            if ready_since is None:
+                ready_since = now
+            if now - ready_since >= stable_seconds:
+                return
+        else:
+            ready_since = None
+        page.wait_for_timeout(250)
+    raise GoogleWebStopped("Google chưa hoàn thành bản dịch hợp lệ trong thời gian chờ.")
+
+
+def _same_image(original, translated):
+    """Reject identical / almost identical raster even after JPEG recompression."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    with Image.open(original) as a, Image.open(translated) as b:
+        x = ImageOps.exif_transpose(a).convert("RGB")
+        y = ImageOps.exif_transpose(b).convert("RGB")
+        if abs((x.width/x.height)/(y.width/y.height) - 1) > 0.02:
+            return False
+        size = (min(x.width, 1200), max(1, round(x.height * min(x.width, 1200)/x.width)))
+        if size[1] > 2400:
+            size = (max(1, round(size[0]*2400/size[1])), 2400)
+        x = np.asarray(x.resize(size, Image.Resampling.BILINEAR), dtype=np.int16)
+        y = np.asarray(y.resize(size, Image.Resampling.BILINEAR), dtype=np.int16)
+        delta = np.max(np.abs(x-y), axis=2)
+        # Conservative: allow minor compression noise, but avoid rejecting
+        # small actual text changes. Unchanged/ambiguous pages need review.
+        return bool(np.mean(delta) < 2.0 and np.mean(delta > 32) < 0.0005)
 
 
 def _upload_image(page, original, cancelled=lambda: False):
@@ -108,6 +173,11 @@ def _accepts_images(accept):
 
 class GoogleImageBrowser:
     """One visible Chromium session, one upload at a time, no account cookies."""
+    def __init__(self, source_language="en"):
+        if source_language not in SOURCE_LANGUAGES:
+            raise ValueError("Ngôn ngữ nguồn không được hỗ trợ.")
+        self.source_language = source_language
+
     def __enter__(self):
         try:
             from playwright.sync_api import sync_playwright
@@ -140,28 +210,27 @@ class GoogleImageBrowser:
         if cancelled():
             raise GoogleWebStopped("Đã dừng theo yêu cầu.")
         page = self.page
-        response = page.goto(GOOGLE_WEB_URL, wait_until="domcontentloaded", timeout=30000)
+        url = GOOGLE_WEB_URL.replace("sl=auto", f"sl={self.source_language}")
+        response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
         if response is not None and response.status >= 400:
             raise GoogleWebStopped(f"Google trả HTTP {response.status}; đã dừng.")
         _check_page(page)
-        _upload_image(page, original, cancelled)
-        # A fresh page navigation prevents reuse of the previous download button.
-        pattern = re.compile(r"download\s+(?:the\s+)?(?:translated\s+image|translation)", re.I)
-        button = page.get_by_role("button", name=pattern)
-        # Poll a bounded amount of time so Stop and blocking pages are noticed.
-        import time
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            if cancelled():
-                raise GoogleWebStopped("Đã dừng theo yêu cầu.")
+        # Use PNG to avoid WebP format/EXIF ambiguity in the image uploader.
+        from PIL import ImageOps
+        with tempfile.TemporaryDirectory(prefix="google-upload-") as temp:
+            upload_path = Path(temp) / "page.png"
+            with Image.open(original) as im:
+                ImageOps.exif_transpose(im).convert("RGB").save(upload_path)
+            _upload_image(page, str(upload_path), cancelled)
+            pattern = re.compile(r"download\s+(?:the\s+)?(?:translated\s+image|translation)", re.I)
+            button = page.get_by_role("button", name=pattern)
+            _wait_for_translation(page, button, cancelled)
             _check_page(page)
-            if button.count() == 1 and button.first.is_visible() and button.first.is_enabled():
-                break
-            page.wait_for_timeout(500)
-        else:
-            raise GoogleWebStopped("Không tìm thấy nút tải bản dịch; Google có thể đã đổi giao diện.")
-        with page.expect_download(timeout=20000) as info:
-            button.first.click()
+            _check_translation_status(page)
+            with page.expect_download(timeout=20000) as info:
+                button.first.click()
+            # Catch an error toast that appeared while the download was triggered.
+            _check_translation_status(page)
         downloaded = info.value
         if downloaded.failure():
             raise GoogleWebStopped("Tải ảnh dịch thất bại.")
@@ -174,6 +243,8 @@ class GoogleImageBrowser:
             if im.format not in {"PNG", "JPEG", "WEBP"}:
                 raise GoogleWebStopped("File tải xuống không phải ảnh hợp lệ.")
             im.verify()
+        if _same_image(original, target):
+            raise GoogleWebStopped("Ảnh Google trả về gần như giống ảnh gốc; chưa xác nhận được bản dịch.")
         return target
 
 
@@ -197,14 +268,17 @@ def local_ocr(image: Path, executable: str):
 
 
 def run_google_batch(images, destination, *, progress=lambda *_: None,
-                     cancelled=lambda: False, browser_factory=GoogleImageBrowser,
-                     ocr=local_ocr, tesseract=None, confidence=65):
+                     cancelled=lambda: False, browser_factory=None,
+                     ocr=local_ocr, tesseract=None, confidence=65, source_language="en"):
     """Create one project with validated successful pages; stop on first error.
 
     Each page is written in its own temporary directory before merging. The
     final project is published even on interruption if prior pages succeeded.
     """
-    from PIL import Image, ImageOps, ImageChops
+    if source_language not in SOURCE_LANGUAGES:
+        raise ValueError("Ngôn ngữ nguồn không được hỗ trợ.")
+    if browser_factory is None:
+        browser_factory = lambda: GoogleImageBrowser(source_language)
 
     images = [str(Path(p).resolve()) for p in images]
     if not images or len(set(images)) != len(images):
@@ -244,17 +318,24 @@ def run_google_batch(images, destination, *, progress=lambda *_: None,
                         translated = Path(browser.translate(original, Path(downloads)/str(i), cancelled))
                         if cancelled():
                             raise GoogleWebStopped("Đã dừng theo yêu cầu.")
+                        if _same_image(original, translated):
+                            raise GoogleWebStopped(
+                                f"{Path(original).name}: ảnh Google gần như giống ảnh gốc; "
+                                "không lưu thành bản dịch. Kiểm tra ngôn ngữ nguồn."
+                            )
                         progress(i-1, len(images), f"Đang OCR và tạo ô chữ {i}/{len(images)}")
                         candidates = ocr(translated, executable)
                         selected = [r for r in candidates if r.confidence >= confidence]
-                        # Identical images may contain no translatable text or a
-                        # failed result; keep as reference and flag for review.
-                        with Image.open(original) as a, Image.open(translated) as b:
-                            x = ImageOps.exif_transpose(a).convert("RGB")
-                            y = ImageOps.exif_transpose(b).convert("RGB")
-                            identical = x.size == y.size and ImageChops.difference(x,y).getbbox() is None
-                        if identical:
-                            selected = []
+                        # If nothing meets the conservative threshold, admit
+                        # moderately confident candidates for manual review.
+                        needs_review = not selected
+                        if not selected:
+                            selected = [r for r in candidates if r.confidence >= 40]
+                        if not selected:
+                            raise GoogleWebStopped(
+                                f"{Path(original).name}: đã nhận ảnh nhưng OCR không tạo được ô chữ. "
+                                "Không mở trang rỗng trong Editor."
+                            )
                         page_name = f"{i:04d}_{Path(original).stem}.png"
                         with tempfile.TemporaryDirectory(prefix=".page-", dir=stage) as one:
                             one = Path(one)
@@ -268,12 +349,12 @@ def run_google_batch(images, destination, *, progress=lambda *_: None,
                         records.append({
                             "source": original, "page": page_name,
                             "editable_regions": len(selected),
-                            "review": identical or not selected or len(selected) < len(candidates),
+                            "review": needs_review or len(selected) < len(candidates),
                             "unselected_regions": [
                                 {"text": r.text, "boxes": r.boxes, "confidence": r.confidence}
                                 for r in candidates if r not in selected
                             ],
-                            "identical_to_source": identical,
+                            "identical_to_source": False,
                         })
                         progress(i, len(images), f"Đã xử lý {i}/{len(images)}")
             except Exception as exc:
@@ -288,7 +369,7 @@ def run_google_batch(images, destination, *, progress=lambda *_: None,
                 p.unlink()
         # The staging project is private until this atomic rename.
         (work/"google_auto_manifest.json").write_text(json.dumps({
-            "provider": "Google Translate Images (web)", "target": "vi",
+            "provider": "Google Translate Images (web)", "target": "vi", "source_language": source_language,
             "completed": len(records), "total": len(images),
             "error": error, "pages": records,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
