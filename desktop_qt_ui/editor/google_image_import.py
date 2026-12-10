@@ -118,7 +118,17 @@ def _region_payload(region: TextRegion, image, mask):
         boxes.append((l,t,r,b))
     l,t,r,b = _union(boxes)
     cx, cy = (l+r)/2, (t+b)/2
-    size = max(8, round(statistics.median(b-t for l,t,r,b in boxes)*1.12))
+    heights = [b-t for l,t,r,b in boxes]
+    if len(boxes) == 1:
+        # A manually drawn dialogue rectangle may contain several lines.
+        # Avoid treating the entire speech balloon's height as font size.
+        lines = max(1, len(region.text.splitlines()))
+        h = heights[0]
+        if lines > 1:
+            heights = [h / lines]
+        elif h > 0.65 * (r-l):
+            heights = [min(h, max(8, (r-l)/5))]
+    size = max(8, round(statistics.median(heights)*1.12))
     # Estimate contrast from the border outside the text. This is not exact
     # Google font identification; use a normal editable sans-serif fallback.
     margin = max(2, size//5)
@@ -171,7 +181,15 @@ def create_google_edit_project(original: str, translated: str, destination: str,
     with Image.open(translated) as im:
         rgb = np.array(ImageOps.exif_transpose(im).convert("RGB"), copy=True)
     with Image.open(original) as im:
-        im.verify()
+        raw = ImageOps.exif_transpose(im)
+        raw_width, raw_height = raw.size
+    original_ratio = raw_width / raw_height
+    translated_ratio = rgb.shape[1] / rgb.shape[0]
+    if abs(translated_ratio / original_ratio - 1) > 0.08:
+        raise ValueError(
+            "Tỷ lệ ảnh gốc và ảnh dịch khác nhau quá nhiều. "
+            "Hãy tải ảnh dịch trực tiếp từ Google, không dùng ảnh chụp màn hình web."
+        )
 
     mask = np.zeros(rgb.shape[:2], dtype=np.uint8)
     payload = [_region_payload(region, rgb, mask) for region in regions]
