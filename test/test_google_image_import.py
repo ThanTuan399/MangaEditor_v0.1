@@ -107,3 +107,39 @@ def test_import_rolls_back_on_failure(tmp_path,monkeypatch):
         create_google_edit_project(str(original),str(translated),str(dest),
                                    [TextRegion("A",((20,20,91,51),))])
     assert not list(dest.iterdir())
+
+
+def test_google_import_dialog_constructs_and_manual_region_can_be_checked(tmp_path):
+    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtCore import Qt
+    from ui.main_page.pages.google_image_import_dialog import GoogleImageImportDialog
+    app = QApplication.instance() or QApplication([])
+    original, translated = _inputs(tmp_path)
+    dialog = GoogleImageImportDialog(str(tmp_path))
+    try:
+        dialog.original = str(original)
+        dialog.translated = str(translated)
+        dialog.preview.set_image(str(translated))
+        region = TextRegion("Chào bạn", ((20,20,91,51),),95)
+        dialog._set_regions([region])
+        assert dialog.table.rowCount() == 1
+        assert dialog.table.item(0,0).checkState() == Qt.CheckState.Unchecked
+        dialog._select_all()
+        assert dialog.table.item(0,0).checkState() == Qt.CheckState.Checked
+        assert dialog.finish_button.isEnabled()
+        dialog.table.selectRow(0)
+        dialog._remove_region()
+        assert dialog.table.rowCount() == 0
+        assert not dialog.finish_button.isEnabled()
+    finally:
+        dialog.reject()
+        dialog.dispose()
+        app.processEvents()
+
+
+def test_screenshot_aspect_ratio_rejected(tmp_path):
+    original,translated = _inputs(tmp_path)
+    Image.new("RGB",(400,160),"white").save(translated)
+    with pytest.raises(ValueError,match="Tỷ lệ"):
+        create_google_edit_project(str(original),str(translated),str(tmp_path),
+                                   [TextRegion("A",((20,20,91,51),))])
