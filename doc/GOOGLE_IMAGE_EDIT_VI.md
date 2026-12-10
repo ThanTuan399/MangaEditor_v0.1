@@ -1,12 +1,64 @@
-# Google Dịch ảnh → Editor (MVP)
+# Google Dịch ảnh → Editor
 
-Công cụ độc lập trong **OCR Workspace**, ngay cạnh nút thêm thư mục dự án.
-Dùng bản dịch hình ảnh trên website Google làm ảnh nền; không gọi dịch văn
-bản lần nữa và không thay thế luồng dịch thủ công cũ.
+## Chế độ tự động (thử nghiệm)
 
-## Sử dụng
+Trong OCR Workspace, bấm **Google Dịch tự động**:
 
-1. Bấm **Google Dịch ảnh → Editor** và chọn một ảnh truyện gốc.
+1. Chọn một hoặc nhiều ảnh PNG/JPG/WebP, hoặc chọn thư mục chương.
+2. Chọn thư mục mẹ để lưu dự án.
+3. Xác nhận có quyền sử dụng ảnh và đồng ý gửi ảnh đến Google.
+4. Bấm **Dịch tự động và mở Editor**. Chromium mở một cửa sổ riêng; không cần
+   đăng nhập, kéo thả, upload/download hoặc nhấn nút trên Google bằng tay.
+5. App lần lượt gửi ảnh qua giao diện Google Translate Images công khai,
+   chờ nút Download translation, tải ảnh về và OCR tiếng Việt cục bộ.
+6. Mỗi ảnh được tạo thành trang PNG + JSON vùng chữ của Editor. Tất cả trang
+   nằm chung một thư mục GoogleAuto_<tên chương>. Khi hoàn tất app mở Editor.
+7. Sửa câu, font, khung, sau đó Save/Export Image hoặc Lưu cả chương.
+
+**Chỉ chạy nếu dịch vụ cho phép và bạn có quyền tải ảnh lên.** Không dùng API
+nội bộ, cookie tài khoản, proxy xoay vòng, CAPTCHA bypass hay nhiều trình duyệt
+song song. Nếu gặp CAPTCHA, giới hạn truy cập, trang xác minh hoặc giao diện
+không còn đúng, dừng lượt chạy. Nút Dừng yêu cầu ngừng ở điểm an toàn; trang
+đã hoàn thành được giữ lại, không tự thay ảnh lỗi bằng ảnh nguồn.
+
+### Cài một lần
+
+Từ thư mục dự án trong PowerShell:
+
+    uv pip install --python ".venv\Scripts\python.exe" playwright
+    .\.venv\Scripts\python.exe -m playwright install chromium
+
+Nếu đã cài Tesseract từ bản trước và có hai ngôn ngữ vie, eng, không cần
+cài lại. Nếu chưa có, xem phần OCR cục bộ bên dưới. Kiểm tra bằng:
+
+    & "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
+
+Không cần cài lại torch/numpy. Playwright là phụ thuộc tùy chọn chỉ được import
+khi sử dụng Google Auto, không nạp lúc mở app. Lệnh uv sync chính xác theo lock
+có thể loại bỏ package tùy chọn, khi đó chạy lại hai lệnh Playwright trên.
+
+### Bảo toàn dữ liệu và giới hạn
+
+- Trang nguồn của dự án là chính ảnh Google tải xuống. Bản gốc và bản tải
+  về lưu riêng dưới manga_translator_work/google_reference/<tên trang>/.
+- Tự tạo regions và mask cho vùng OCR có điểm tin cậy từ 65 trở lên; không
+  dựng lại các vùng còn lại. Ngưỡng này là heuristic, không bảo đảm chính xác.
+- Trang không có OCR tin cậy hoặc ảnh giống nguồn được đánh dấu cần rà soát,
+  không được coi chắc chắn đã dịch. Chi tiết nằm trong
+  manga_translator_work/google_auto_manifest.json.
+- Không nhận được font thật/lớp chữ từ Google; vùng dựng lại dùng Arial và
+  cỡ/màu ước lượng. Vùng không dựng lại giữ nguyên pixel Google trên nền.
+- Công cụ web thử nghiệm phụ thuộc giao diện Google, không phải API chính
+  thức; không có cam kết hoạt động nếu trang web thay đổi. Kiểm thử offline
+  giả lập browser, chưa xác nhận upload/download thực trên máy người dùng.
+- Chế độ **Nhập ảnh Google thủ công** bên cạnh vẫn giữ nguyên để dùng khi web
+  automation không khả dụng.
+
+---
+
+## Chế độ nhập thủ công (dự phòng)
+
+1. Bấm **Nhập ảnh Google thủ công** và chọn một ảnh truyện gốc.
 2. Bấm **Mở Google Dịch hình ảnh**. Chọn ảnh gốc trong website, chọn Tiếng
    Việt, tải ảnh dịch xuống. Có nút sao chép đường dẫn ảnh gốc để chọn nhanh.
    Google chỉ nhận ảnh khi người dùng chủ động tải ảnh lên website.
@@ -53,11 +105,9 @@ bản lần nữa và không thay thế luồng dịch thủ công cũ.
 ## Giới hạn
 
 Website Google không có API công khai được xác nhận để lấy ảnh dịch có các
-lớp chữ editable. Bản đầu dùng thao tác upload/download do người dùng thực
-hiện, không dùng endpoint nội bộ, không tự đăng nhập hoặc gửi ảnh lên mạng.
+lớp chữ editable. Chế độ thủ công dùng thao tác upload/download do người dùng thực hiện; chế độ tự động dùng giao diện web công khai. Không dùng endpoint nội bộ hay tự đăng nhập.
 Font Google không được cung cấp trong ảnh raster: app ước lượng cỡ chữ/màu,
 dùng Arial để dựng lại vùng đã chọn. Vùng không chọn vẫn giữ pixel Google.
 Tesseract có thể nhận sai dấu, ghép dòng sai hoặc bỏ sót chữ; cần xem trước.
 Inpainting OpenCV phù hợp với bong bóng nền trắng, nhưng các vùng trên hình vẽ
-phức tạp có thể cần sửa mask/nền bằng Editor. Bản này xử lý một cặp ảnh mỗi
-lần; nhập theo chương và tự động hóa qua API chính thức chưa triển khai.
+phức tạp có thể cần sửa mask/nền bằng Editor. Chế độ thủ công xử lý một cặp ảnh mỗi lần; chế độ tự động hỗ trợ cả chương. API chính thức trả ảnh dàn chữ chưa được tích hợp.
