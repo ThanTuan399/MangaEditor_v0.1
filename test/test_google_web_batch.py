@@ -281,3 +281,28 @@ def test_upload_stops_outside_image_mode(monkeypatch):
     page = SimpleNamespace(url="https://translate.google.com/?op=docs")
     with pytest.raises(mod.GoogleWebStopped, match="không ở chế độ"):
         mod._upload_image(page, "manga.webp")
+
+
+def test_auto_project_loads_through_editor_file_service(tmp_path):
+    """Use actual loader rather than merely asserting JSON file contents."""
+    from types import SimpleNamespace
+    import logging
+    from services.file_service import FileService
+    from editor.region_geometry_state import RegionGeometryState
+
+    images,dest = _sources(tmp_path)
+    result = run_google_batch(images[:1],dest,browser_factory=Browser,
+                              ocr=_ocr,tesseract="mock")
+    assert result.folder is not None
+    service = FileService.__new__(FileService)
+    service.logger = logging.getLogger(__name__)
+    service.config_service = SimpleNamespace(get_config=lambda: None)
+    regions, mask, size, overlays = service.load_translation_json(result.first_page)
+    assert len(regions) == 1
+    assert regions[0]["translation"] == "Chào bạn"
+    assert regions[0]["translation_raw"] == "Chào bạn"
+    assert size == (200,160)
+    assert mask is not None and mask.any()
+    geometry = RegionGeometryState.from_region_data(regions[0])
+    assert geometry.has_custom_white_frame
+    assert geometry.white_frame_local is not None
