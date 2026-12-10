@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 from .google_image_import import (
     find_tesseract, parse_tesseract_tsv, write_google_edit_page,
@@ -45,6 +45,65 @@ def _check_page(page):
         "before you continue to google",
     )):
         raise GoogleWebStopped("Google yêu cầu xác minh hoặc giới hạn truy cập; đã dừng.")
+
+
+def _upload_image(page, original, cancelled=lambda: False):
+    """Prefer Google's public Browse control; never choose an ambiguous input."""
+    import re
+    import time
+
+    browse_name = re.compile(
+        r"^(?:browse your (?:computer|files)|browse files|chọn tệp|"
+        r"duyệt (?:qua )?(?:máy tính|tệp)(?: của bạn)?)$", re.I
+    )
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if cancelled():
+            raise GoogleWebStopped("Đã dừng theo yêu cầu.")
+        _check_page(page)
+        if parse_qs(urlparse(page.url).query).get("op") != ["images"]:
+            raise GoogleWebStopped("Google không ở chế độ dịch hình ảnh; đã dừng.")
+        # Google's help documents this control. A click yields the correct
+        # file chooser even when several hidden file inputs coexist.
+        for controls in (page.get_by_role("button", name=browse_name),
+                         page.get_by_text(browse_name, exact=True)):
+            visible = [controls.nth(i) for i in range(controls.count())
+                       if controls.nth(i).is_visible()]
+            if len(visible) == 1:
+                with page.expect_file_chooser(timeout=10000) as info:
+                    visible[0].click(timeout=10000)
+                chooser = info.value
+                accept = (chooser.element.get_attribute("accept") or "").lower()
+                if accept and not _accepts_images(accept):
+                    raise GoogleWebStopped("Nút chọn tệp không nhận ảnh; đã dừng.")
+                chooser.set_files(original, timeout=20000)
+                return
+        # Fallback to a uniquely identifiable, enabled image input only.
+        inputs = page.locator('input[type="file"]')
+        eligible = []
+        for i in range(inputs.count()):
+            item = inputs.nth(i)
+            accept = (item.get_attribute("accept") or "").lower()
+            if item.is_enabled() and _accepts_images(accept):
+                eligible.append(item)
+        if len(eligible) == 1:
+            eligible[0].set_input_files(original, timeout=20000)
+            return
+        page.wait_for_timeout(500)
+    # Include counts/types, never cookies, tokens, or full DOM.
+    inputs = page.locator('input[type="file"]')
+    accepts = [(inputs.nth(i).get_attribute("accept") or "(trống)")
+               for i in range(min(inputs.count(), 10))]
+    raise GoogleWebStopped(
+        f"Không xác định được ô tải ảnh Google ({inputs.count()} ô file; "
+        f"accept: {', '.join(accepts)}). Hãy kiểm tra tab Hình ảnh."
+    )
+
+
+def _accepts_images(accept):
+    return any(part.strip().startswith("image/") or
+               part.strip() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+               for part in accept.lower().split(","))
 
 
 class GoogleImageBrowser:
@@ -85,11 +144,7 @@ class GoogleImageBrowser:
         if response is not None and response.status >= 400:
             raise GoogleWebStopped(f"Google trả HTTP {response.status}; đã dừng.")
         _check_page(page)
-        upload = page.locator('input[type="file"]')
-        upload.first.wait_for(state="attached", timeout=20000)
-        if upload.count() != 1:
-            raise GoogleWebStopped("Không xác định được ô tải ảnh Google; giao diện có thể đã đổi.")
-        upload.first.set_input_files(original, timeout=20000)
+        _upload_image(page, original, cancelled)
         # A fresh page navigation prevents reuse of the previous download button.
         pattern = re.compile(r"download\s+(?:the\s+)?(?:translated\s+image|translation)", re.I)
         button = page.get_by_role("button", name=pattern)
