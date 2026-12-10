@@ -5,12 +5,11 @@
 Trong OCR Workspace, bấm **Google Dịch tự động**:
 
 1. Chọn một hoặc nhiều ảnh PNG/JPG/WebP, hoặc chọn thư mục chương.
-2. Chọn thư mục mẹ để lưu dự án.
+2. Chọn thư mục mẹ để lưu dự án và **ngôn ngữ nguồn** (mặc định Tiếng Anh). Nếu chữ trong ảnh là tiếng Nhật/Trung/Hàn, chọn ngôn ngữ tương ứng; chỉ dùng Tự phát hiện khi cần.
 3. Xác nhận có quyền sử dụng ảnh và đồng ý gửi ảnh đến Google.
 4. Bấm **Dịch tự động và mở Editor**. Chromium mở một cửa sổ riêng; không cần
    đăng nhập, kéo thả, upload/download hoặc nhấn nút trên Google bằng tay.
-5. App lần lượt gửi ảnh qua giao diện Google Translate Images công khai,
-   chờ nút Download translation, tải ảnh về và OCR tiếng Việt cục bộ.
+5. App chuẩn hóa ảnh upload thành PNG, chờ Google hết trạng thái Translating và nút Download translation ổn định trong 3 giây; dừng nếu Google báo không nhận diện được chữ. Kiểm tra ảnh tải về không gần như trùng ảnh nguồn rồi OCR tiếng Việt cục bộ.
 6. Mỗi ảnh được tạo thành trang PNG + JSON vùng chữ của Editor. Tất cả trang
    nằm chung một thư mục GoogleAuto_<tên chương>. Khi hoàn tất app mở Editor.
 7. Sửa câu, font, khung, sau đó Save/Export Image hoặc Lưu cả chương.
@@ -43,9 +42,7 @@ có thể loại bỏ package tùy chọn, khi đó chạy lại hai lệnh Play
   về lưu riêng dưới manga_translator_work/google_reference/<tên trang>/.
 - Tự tạo regions và mask cho vùng OCR có điểm tin cậy từ 65 trở lên; không
   dựng lại các vùng còn lại. Ngưỡng này là heuristic, không bảo đảm chính xác.
-- Trang không có OCR tin cậy hoặc ảnh giống nguồn được đánh dấu cần rà soát,
-  không được coi chắc chắn đã dịch. Chi tiết nằm trong
-  manga_translator_work/google_auto_manifest.json.
+- Ảnh gần như trùng nguồn hoặc trang không có vùng OCR sử dụng được sẽ bị từ chối; không tạo trang Editor rỗng. Các trang hoàn thành trước đó vẫn giữ lại. Nếu không có vùng đạt 65, thử vùng từ 40 điểm và đánh dấu cần rà soát. Chi tiết nằm trong manga_translator_work/google_auto_manifest.json.
 - Không nhận được font thật/lớp chữ từ Google; vùng dựng lại dùng Arial và
   cỡ/màu ước lượng. Vùng không dựng lại giữ nguyên pixel Google trên nền.
 - Công cụ web thử nghiệm phụ thuộc giao diện Google, không phải API chính
@@ -111,3 +108,7 @@ dùng Arial để dựng lại vùng đã chọn. Vùng không chọn vẫn gi�
 Tesseract có thể nhận sai dấu, ghép dòng sai hoặc bỏ sót chữ; cần xem trước.
 Inpainting OpenCV phù hợp với bong bóng nền trắng, nhưng các vùng trên hình vẽ
 phức tạp có thể cần sửa mask/nền bằng Editor. Chế độ thủ công xử lý một cặp ảnh mỗi lần; chế độ tự động hỗ trợ cả chương. API chính thức trả ảnh dàn chữ chưa được tích hợp.
+
+## Lỗi Google báo Can't detect text
+
+Video thử trên truyện tiếng Anh cho thấy Google tự phát hiện ngôn ngữ thất bại nhưng vẫn hiện nút tải bản dịch. Chọn nguồn Tiếng Anh và thử một ảnh trước. Nếu Google vẫn báo lỗi thì bản dịch chưa được xác nhận; app không lưu ảnh gốc giả làm kết quả. Các dự án GoogleAuto cũ có regions rỗng cần dịch lại từ ảnh gốc, không sửa bằng cách cập nhật app đơn thuần.
