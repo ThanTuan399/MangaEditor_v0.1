@@ -127,3 +127,83 @@ def test_dialog_requires_consent_and_destination(tmp_path):
     finally:
         dialog.reject()
         app.processEvents()
+
+
+def test_upload_prefers_public_browse_chooser_even_with_multiple_inputs(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from editor import google_web_batch as mod
+
+    calls = []
+
+    class Control:
+        def is_visible(self):
+            return True
+        def click(self, **kwargs):
+            calls.append("browse")
+
+    class Items:
+        def count(self):
+            return 1
+        def nth(self, index):
+            return Control()
+
+    chooser = SimpleNamespace(
+        element=SimpleNamespace(get_attribute=lambda _: "image/*"),
+        set_files=lambda source, **kw: calls.append(source),
+    )
+    page = SimpleNamespace(
+        url=mod.GOOGLE_WEB_URL,
+        get_by_role=lambda *a, **kw: Items(),
+        get_by_text=lambda *a, **kw: Items(),
+        expect_file_chooser=lambda **kw: nullcontext(SimpleNamespace(value=chooser)),
+    )
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    mod._upload_image(page, "manga.webp")
+    assert calls == ["browse", "manga.webp"]
+
+
+def test_upload_fallback_chooses_only_image_input(monkeypatch):
+    from types import SimpleNamespace
+    from editor import google_web_batch as mod
+
+    calls = []
+
+    class Item:
+        def __init__(self, accept):
+            self.accept = accept
+        def get_attribute(self, _):
+            return self.accept
+        def is_enabled(self):
+            return True
+        def set_input_files(self, source, **kwargs):
+            calls.append((self.accept, source))
+
+    class Items:
+        def __init__(self, items):
+            self.items = items
+        def count(self):
+            return len(self.items)
+        def nth(self, index):
+            return self.items[index]
+
+    page = SimpleNamespace(
+        url=mod.GOOGLE_WEB_URL,
+        get_by_role=lambda *a, **kw: Items([]),
+        get_by_text=lambda *a, **kw: Items([]),
+        locator=lambda *a: Items([Item(".pdf,.docx"), Item("image/png,image/jpeg,image/webp")]),
+    )
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    mod._upload_image(page, "manga.webp")
+    assert calls == [("image/png,image/jpeg,image/webp", "manga.webp")]
+
+
+def test_upload_stops_outside_image_mode(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from editor import google_web_batch as mod
+
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    page = SimpleNamespace(url="https://translate.google.com/?op=docs")
+    with pytest.raises(mod.GoogleWebStopped, match="không ở chế độ"):
+        mod._upload_image(page, "manga.webp")
