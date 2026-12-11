@@ -7,7 +7,7 @@ Trong OCR Workspace, bấm **Google Dịch tự động**:
 1. Chọn một hoặc nhiều ảnh PNG/JPG/WebP, hoặc chọn thư mục chương.
 2. Chọn thư mục mẹ để lưu dự án và **ngôn ngữ nguồn** (mặc định Tiếng Anh). Nếu chữ trong ảnh là tiếng Nhật/Trung/Hàn, chọn ngôn ngữ tương ứng; chỉ dùng Tự phát hiện khi cần.
 3. Xác nhận có quyền sử dụng ảnh và đồng ý gửi ảnh đến Google.
-4. Bấm **Dịch tự động và mở Editor**. Chromium mở một cửa sổ riêng; không cần
+4. Bấm **Dịch tự động và mở Editor**. Google Chrome đã cài trên máy mở một cửa sổ riêng; không cần
    đăng nhập, kéo thả, upload/download hoặc nhấn nút trên Google bằng tay.
 5. App chuẩn hóa ảnh upload thành PNG, chờ Google hết trạng thái Translating và nút Download translation ổn định trong 3 giây; dừng nếu Google báo không nhận diện được chữ. Kiểm tra ảnh tải về không gần như trùng ảnh nguồn rồi OCR tiếng Việt cục bộ.
 6. Mỗi ảnh được tạo thành trang PNG + JSON vùng chữ của Editor. Tất cả trang
@@ -25,7 +25,11 @@ không còn đúng, dừng lượt chạy. Nút Dừng yêu cầu ngừng ở đ
 Từ thư mục dự án trong PowerShell:
 
     uv pip install --python ".venv\Scripts\python.exe" playwright
-    .\.venv\Scripts\python.exe -m playwright install chromium
+
+Cài Google Chrome Stable nếu máy chưa có: https://www.google.com/chrome/.
+App sử dụng `channel="chrome"` của Playwright, không tự chuyển sang Chromium/Edge.
+Không cần tải Chromium của Playwright cho chế độ này. Không dùng profile, cookie
+hay tài khoản Chrome cá nhân; phiên tự động được tách riêng.
 
 Nếu đã cài Tesseract từ bản trước và có hai ngôn ngữ vie, eng, không cần
 cài lại. Nếu chưa có, xem phần OCR cục bộ bên dưới. Kiểm tra bằng:
@@ -34,7 +38,7 @@ cài lại. Nếu chưa có, xem phần OCR cục bộ bên dưới. Kiểm tra 
 
 Không cần cài lại torch/numpy. Playwright là phụ thuộc tùy chọn chỉ được import
 khi sử dụng Google Auto, không nạp lúc mở app. Lệnh uv sync chính xác theo lock
-có thể loại bỏ package tùy chọn, khi đó chạy lại hai lệnh Playwright trên.
+có thể loại bỏ package tùy chọn, khi đó chạy lại lệnh cài Playwright trên.
 
 ### Bảo toàn dữ liệu và giới hạn
 
