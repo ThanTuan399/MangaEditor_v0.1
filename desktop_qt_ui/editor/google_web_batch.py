@@ -188,8 +188,20 @@ def _accepts_images(accept):
                for part in accept.lower().split(","))
 
 
+def _launch_google_chrome(playwright):
+    """Use installed Google Chrome Stable, never silently fall back to Chromium."""
+    try:
+        return playwright.chromium.launch(channel="chrome", headless=False)
+    except Exception as exc:
+        raise GoogleWebStopped(
+            "Không mở được Google Chrome. Hãy kiểm tra Chrome đã được cài đặt "
+            "và có thể mở bình thường. Không tự chuyển sang Edge/Chromium. "
+            f"Chi tiết: {exc}"
+        ) from exc
+
+
 class GoogleImageBrowser:
-    """One visible Chromium session, one upload at a time, no account cookies."""
+    """One visible Google Chrome session, one upload at a time, no account cookies."""
     def __init__(self, source_language="en", diagnostics_root=None):
         if source_language not in SOURCE_LANGUAGES:
             raise ValueError("Ngôn ngữ nguồn không được hỗ trợ.")
@@ -203,7 +215,7 @@ class GoogleImageBrowser:
             raise RuntimeError("Thiếu Playwright. Xem hướng dẫn cài Google Auto.") from exc
         self.playwright = sync_playwright().start()
         try:
-            self.browser = self.playwright.chromium.launch(headless=False)
+            self.browser = _launch_google_chrome(self.playwright)
             self.context = self.browser.new_context(
                 locale="en-US", accept_downloads=True,
             )
@@ -232,6 +244,7 @@ class GoogleImageBrowser:
             report = {
                 "source_filename": Path(original).name,
                 "source_language": self.source_language,
+                "browser": "Google Chrome (channel=chrome)",
                 "upload_filename": upload_path.name,
                 "upload_bytes": upload_path.stat().st_size,
                 "error": str(error),
@@ -447,6 +460,7 @@ def run_google_batch(images, destination, *, progress=lambda *_: None,
         # The staging project is private until this atomic rename.
         (work/"google_auto_manifest.json").write_text(json.dumps({
             "provider": "Google Translate Images (web)", "target": "vi", "source_language": source_language,
+            "browser_channel": "chrome",
             "completed": len(records), "total": len(images),
             "error": error, "pages": records,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
