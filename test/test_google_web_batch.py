@@ -149,20 +149,86 @@ def test_google_no_text_error_stops_even_if_download_available():
         mod._check_translation_status(page)
 
 
-def test_translation_wait_rejects_error_before_click(monkeypatch):
+def test_translation_wait_rejects_persistent_error_before_click(monkeypatch):
     from types import SimpleNamespace
+    import itertools
+    import time
     import pytest
     from editor import google_web_batch as mod
     monkeypatch.setattr(mod, "_check_page", lambda _: None)
-    status = iter(["Translating...", "Download translation", "Can't detect text. This language may not be supported."])
+    clock = itertools.count()
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     page = SimpleNamespace(
-        locator=lambda _: SimpleNamespace(inner_text=lambda **kw: next(status)),
+        locator=lambda _: SimpleNamespace(inner_text=lambda **kw:
+            "Download translation\nCan't detect text. This language may not be supported."),
         wait_for_timeout=lambda _: None,
     )
     button = SimpleNamespace(count=lambda: 1, first=SimpleNamespace(
         is_visible=lambda: True, is_enabled=lambda: True))
     with pytest.raises(GoogleWebStopped, match="không nhận diện"):
-        mod._wait_for_translation(page, button, timeout=10, stable_seconds=3)
+        mod._wait_for_translation(page, button, timeout=120, stable_seconds=3)
+
+
+def test_translation_wait_tolerates_transient_error(monkeypatch):
+    from types import SimpleNamespace
+    import itertools
+    import time
+    from editor import google_web_batch as mod
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    clock = itertools.count()
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    statuses = itertools.chain(
+        ["Can't detect text", "Translating..."], itertools.repeat("Download translation"))
+    page = SimpleNamespace(
+        locator=lambda _: SimpleNamespace(inner_text=lambda **kw: next(statuses)),
+        wait_for_timeout=lambda _: None,
+    )
+    button = SimpleNamespace(count=lambda: 1, first=SimpleNamespace(
+        is_visible=lambda: True, is_enabled=lambda: True))
+    mod._wait_for_translation(page, button, timeout=120, stable_seconds=3)
+
+
+def test_png_failure_retries_jpeg_once_and_keeps_diagnostic(tmp_path, monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    from editor import google_web_batch as mod
+    images, dest = _sources(tmp_path)
+    browser = mod.GoogleImageBrowser("en", diagnostics_root=dest)
+    browser.page = SimpleNamespace(screenshot=lambda **kw: None)
+    monkeypatch.setattr(mod, "_check_page", lambda _: None)
+    calls = []
+
+    def fail(original, upload_path, target, cancelled):
+        with Image.open(upload_path) as im:
+            calls.append(im.format)
+        raise mod.GoogleImageTextError("No text")
+
+    monkeypatch.setattr(browser, "_translate_upload", fail)
+    with pytest.raises(mod.GoogleWebStopped, match="PNG và JPEG"):
+        browser.translate(str(images[0]), tmp_path/"result")
+    assert calls == ["PNG", "JPEG"]
+    folder = next(dest.glob("GoogleAuto_error_*"))
+    assert (folder/"001.jpg").is_file()
+    data = json.loads((folder/"diagnostic.json").read_text(encoding="utf-8"))
+    assert data["source_language"] == "en"
+
+
+def test_no_retry_on_service_block(tmp_path, monkeypatch):
+    import pytest
+    from editor import google_web_batch as mod
+    images, dest = _sources(tmp_path)
+    browser = mod.GoogleImageBrowser("en", diagnostics_root=dest)
+    calls = []
+
+    def blocked(*args):
+        calls.append(1)
+        raise mod.GoogleWebStopped("Google yêu cầu xác minh")
+
+    monkeypatch.setattr(browser, "_translate_upload", blocked)
+    with pytest.raises(mod.GoogleWebStopped, match="xác minh"):
+        browser.translate(str(images[0]), tmp_path/"result")
+    assert calls == [1]
+    assert not list(dest.iterdir())
 
 
 def test_near_identical_jpeg_reencoding_is_not_translation(tmp_path):
