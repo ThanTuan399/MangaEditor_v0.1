@@ -112,3 +112,7 @@ phức tạp có thể cần sửa mask/nền bằng Editor. Chế độ thủ c
 ## Lỗi Google báo Can't detect text
 
 Video thử trên truyện tiếng Anh cho thấy Google tự phát hiện ngôn ngữ thất bại nhưng vẫn hiện nút tải bản dịch. Chọn nguồn Tiếng Anh và thử một ảnh trước. Nếu Google vẫn báo lỗi thì bản dịch chưa được xác nhận; app không lưu ảnh gốc giả làm kết quả. Các dự án GoogleAuto cũ có regions rỗng cần dịch lại từ ảnh gốc, không sửa bằng cách cập nhật app đơn thuần.
+
+### Nếu đã chọn đúng ngôn ngữ nhưng Google vẫn báo lỗi
+
+App chờ lỗi nhận diện tồn tại liên tục 5 giây, sau đó thử một lần với JPEG chất lượng 95 nếu PNG thất bại. Không thử lại khi gặp CAPTCHA, xác minh hoặc giới hạn truy cập. Nếu cả hai thất bại, app tạo thư mục `GoogleAuto_error_*` tại nơi lưu đã chọn, chứa file ảnh JPEG thực tế đã gửi, `diagnostic.json` và ảnh chụp `google_page.png` nếu chụp được. Đây là dữ liệu cục bộ; không gửi log ra ngoài. Không nhập thư mục chẩn đoán làm dự án Editor. Dùng chính file JPEG trong đó để thử trên Google Dịch ở trình duyệt thông thường, cùng ngôn ngữ nguồn và đích, nhằm phân biệt lỗi ảnh với lỗi phiên trình duyệt. Không có đảm bảo rằng đổi định dạng sẽ khắc phục lỗi phía Google.
