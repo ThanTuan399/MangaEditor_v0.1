@@ -50,7 +50,7 @@ class GoogleAutoDialog(QDialog):
         self._error = None
         root = QVBoxLayout(self)
         info = QLabel(
-            "Chọn ảnh hoặc thư mục chương → bắt đầu. App mở Chromium, tự tải từng ảnh "
+            "Chọn ảnh hoặc thư mục chương → bắt đầu. App mở Google Chrome, tự tải từng ảnh "
             "lên Google Dịch hình ảnh, tải ảnh dịch về, OCR tiếng Việt và tạo dự án Editor. "
             "Một lượt xử lý tuần tự; dừng khi Google báo lỗi hoặc yêu cầu xác minh. "
             "Không cần thao tác tải xuống bằng tay. Font của vùng OCR là ước lượng."
@@ -85,7 +85,7 @@ class GoogleAutoDialog(QDialog):
         root.addWidget(self.consent)
         self.progress = QProgressBar()
         root.addWidget(self.progress)
-        self.status = QLabel("Cần Playwright Chromium và Tesseract vie+eng (xem tài liệu dự án).")
+        self.status = QLabel("Cần Google Chrome, Playwright và Tesseract vie+eng (xem tài liệu dự án).")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         actions = QHBoxLayout()
@@ -156,7 +156,7 @@ class GoogleAutoDialog(QDialog):
             return
         if importlib.util.find_spec("playwright") is None or not find_tesseract():
             QMessageBox.warning(self,"Thiếu công cụ",
-                "Cài Playwright + Chromium và Tesseract OCR (vie+eng) theo doc/GOOGLE_IMAGE_EDIT_VI.md trước khi chạy.")
+                "Cài Google Chrome, Playwright và Tesseract OCR (vie+eng) theo doc/GOOGLE_IMAGE_EDIT_VI.md trước khi chạy.")
             return
         self._result = self._error = None
         self.worker = GoogleBatchThread(
