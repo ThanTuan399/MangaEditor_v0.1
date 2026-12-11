@@ -372,3 +372,23 @@ def test_auto_project_loads_through_editor_file_service(tmp_path):
     geometry = RegionGeometryState.from_region_data(regions[0])
     assert geometry.has_custom_white_frame
     assert geometry.white_frame_local is not None
+
+
+def test_google_auto_launches_installed_chrome():
+    from unittest.mock import Mock
+    from editor.google_web_batch import _launch_google_chrome
+    playwright = Mock()
+    browser = _launch_google_chrome(playwright)
+    playwright.chromium.launch.assert_called_once_with(channel="chrome", headless=False)
+    assert browser is playwright.chromium.launch.return_value
+
+
+def test_google_auto_does_not_fallback_if_chrome_missing():
+    from unittest.mock import Mock
+    import pytest
+    from editor.google_web_batch import _launch_google_chrome
+    playwright = Mock()
+    playwright.chromium.launch.side_effect = RuntimeError("Chrome not installed")
+    with pytest.raises(GoogleWebStopped, match="Không mở được Google Chrome"):
+        _launch_google_chrome(playwright)
+    playwright.chromium.launch.assert_called_once_with(channel="chrome", headless=False)
